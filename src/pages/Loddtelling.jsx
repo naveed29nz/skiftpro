@@ -18,9 +18,9 @@ import {
   teamsOnlyWorkers,
 } from '@/lib/ekstraAccess';
 import { assignedTeamKeys, nextLoddtellingStore } from '@/lib/storeDefault';
+import { CUSTOM_KEYS, emptyCustomNames, resolveCustomNames } from '@/lib/loddtellingSlots';
 
 const FIXED_LODDTYPER = ['Flax Million', 'Pengedryss', 'Flax for livet', 'Kryssord', 'Grise Flax', 'Mega'];
-const CUSTOM_KEYS = ['custom_1', 'custom_2', 'custom_3'];
 const DAYS = [
   { key: 'man', label: 'Mandag' },
   { key: 'tir', label: 'Tirsdag' },
@@ -152,7 +152,10 @@ export default function Loddtelling() {
   const [baseline, setBaseline] = useState({});
   const [dirty, setDirty] = useState(false);
   const [saveError, setSaveError] = useState('');
-  const [customNames, setCustomNames] = useState({ custom_1: '', custom_2: '', custom_3: '' });
+  const [customNames, setCustomNames] = useState(() => emptyCustomNames());
+  // Which store-week `customNames` belongs to. A different week must not keep
+  // a name typed on the previous one, so older weeks open with Sesong lodd 4 empty.
+  const [namesWeekKey, setNamesWeekKey] = useState('');
   const [wpSettings, setWpSettings] = useState(null);
   const [allWorkers, setAllWorkers] = useState([]);
   const [viewerReady, setViewerReady] = useState(false);
@@ -252,7 +255,15 @@ export default function Loddtelling() {
     const nextWeekNum = getISOWeek(nextWeekRef);
     const nextWeekYear = nextWeekRef.getFullYear();
     const allTypes = [...FIXED_LODDTYPER, ...CUSTOM_KEYS];
-    const newCustomNames = { ...customNames };
+    const weekKey = `${orgId || ''}:${butikk}:${year}:${weekNum}`;
+    const newCustomNames = resolveCustomNames({
+      records: allRecords,
+      butikk,
+      weekNum,
+      year,
+      previousNames: customNames,
+      sameWeek: namesWeekKey === weekKey,
+    });
     allTypes.forEach(lt => {
       const existing = allRecords.find(r => r.uke_nummer === weekNum && r.year === year && (r.team || r.butikk) === butikk && r.loddtype === lt);
       const nextWeekRecord = allRecords.find(r => r.uke_nummer === nextWeekNum && r.year === nextWeekYear && (r.team || r.butikk) === butikk && r.loddtype === lt);
@@ -266,8 +277,6 @@ export default function Loddtelling() {
           });
         });
         row.slutt_fysisk = autoSluttFysisk !== null ? autoSluttFysisk : (existing.slutt_fysisk ?? '');
-        // Restore custom name from saved record's kommentar-style field (we store it in loddtype_label)
-        if (CUSTOM_KEYS.includes(lt) && existing.loddtype_label) newCustomNames[lt] = existing.loddtype_label;
         map[lt] = row;
       } else {
         const row = emptyRecord(butikk, weekNum, year, lt);
@@ -276,6 +285,7 @@ export default function Loddtelling() {
       }
     });
     setCustomNames(newCustomNames);
+    setNamesWeekKey(weekKey);
     setBaseline(map);
     // Ikke-lagrede tall på denne enheten legges oppå det som ligger i databasen,
     // så de ikke forsvinner når siden henter data på nytt.
@@ -292,7 +302,9 @@ export default function Loddtelling() {
       setLocalData(map);
       setDirty(false);
     }
-  }, [allRecords, weekNum, year, butikk, weekRef]);
+    // customNames is read above and left out of the deps on purpose: this effect
+    // writes a new names object, so listing it would run the effect again forever.
+  }, [allRecords, weekNum, year, butikk, weekRef, orgId]);
 
   const handleChange = (loddtype, field, val) => {
     if (isLocked) return;
